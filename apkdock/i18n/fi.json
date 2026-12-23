@@ -27,7 +27,7 @@
   "upload_hint": "Paketinimi ja versio luetaan APK:sta. Laitteet hyväksyvät vain samalla avaimella allekirjoitetun version.",
   "uploading": "Ladataan {name}…",
   "github": "GitHub Releases",
-  "repo_placeholder": "omistaja/repo, esim. jaku00/kuvakehys",
+  "repo_placeholder": "omistaja/repo, esim. jaku00/motionframe",
   "add": "Lisää",
   "poll_hint": "Uusin julkaisu tarkistetaan {n} min välein.",
   "poll_now": "Tarkista nyt",

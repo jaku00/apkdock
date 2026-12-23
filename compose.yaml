@@ -11,7 +11,7 @@ services:
       - "8090:8080"                     # host:container - change the left number
     environment:
       ADMIN_PASSWORD: "change-me"       # admin page password
-      GITHUB_REPOS: ""                  # comma separated owner/repo list, e.g. "jaku00/kuvakehys"
+      GITHUB_REPOS: ""                  # comma separated owner/repo list, e.g. "jaku00/motionframe"
       POLL_MINUTES: "60"
       KEEP_VERSIONS: "5"
       DEFAULT_LANG: "en"                # en | fi (browser language wins)

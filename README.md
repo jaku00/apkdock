@@ -77,7 +77,7 @@ A client should:
 3. install it with `PackageInstaller` (silent for a Device Owner app, otherwise Android asks),
 4. clean up abandoned install sessions on start.
 
-A complete Java example lives in [Kuvakehys](https://github.com/jaku00/kuvakehys) (`Updater.java`).
+A complete Java example lives in [MotionFrame](https://github.com/jaku00/motionframe) (`Updater.java`).
 
 ## Security notes
 

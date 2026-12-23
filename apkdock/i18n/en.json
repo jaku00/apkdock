@@ -27,7 +27,7 @@
   "upload_hint": "Package name and version are read from the APK. Devices only accept versions signed with the same key.",
   "uploading": "Uploading {name}…",
   "github": "GitHub Releases",
-  "repo_placeholder": "owner/repo, e.g. jaku00/kuvakehys",
+  "repo_placeholder": "owner/repo, e.g. jaku00/motionframe",
   "add": "Add",
   "poll_hint": "The latest release is checked every {n} min.",
   "poll_now": "Check now",
