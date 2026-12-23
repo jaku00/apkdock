@@ -1,0 +1,21 @@
+# apkdock - e.g. Synology Container Manager: Project -> Create -> paste this file.
+# Change at least ADMIN_PASSWORD, the host port and the data path.
+services:
+  apkdock:
+    image: ghcr.io/jaku00/apkdock:latest
+    # If the image cannot be pulled, build it straight from GitHub:
+    build: https://github.com/jaku00/apkdock.git#main
+    container_name: apkdock
+    restart: unless-stopped
+    ports:
+      - "8090:8080"                     # host:container - change the left number
+    environment:
+      ADMIN_PASSWORD: "change-me"       # admin page password
+      GITHUB_REPOS: ""                  # comma separated owner/repo list, e.g. "jaku00/kuvakehys"
+      POLL_MINUTES: "60"
+      KEEP_VERSIONS: "5"
+      DEFAULT_LANG: "en"                # en | fi (browser language wins)
+      TZ: "Europe/Helsinki"
+      # GITHUB_TOKEN: ""                # only for private repositories or a higher API limit
+    volumes:
+      - /volume1/docker/apkdock:/data   # create the folder first
