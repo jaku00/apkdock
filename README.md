@@ -53,6 +53,18 @@ If the image cannot be pulled, Container Manager builds it from this repository 
 From GitHub, apkdock takes the APK files of the newest release that is not a draft or pre-release.
 The release description becomes the changelog.
 
+## Troubleshooting
+
+The GitHub row on the admin page explains failed checks:
+
+| Message | What to do |
+|---|---|
+| *name lookup failed* | The container has no working DNS (common on Synology). Set `dns:` in `compose.yaml` to your router's IP and/or `1.1.1.1`, then restart the project. |
+| *did not answer in time* | Check the NAS internet connection. apkdock retries on the next round. |
+| *repository not found* | Check the `owner/repo` name. Private repositories need `GITHUB_TOKEN`. |
+| *refused the request (HTTP 403/429)* | GitHub API limit (60/hour without a token) or an invalid token. Wait or set `GITHUB_TOKEN`. |
+| *Docker warns "The X variable is not set"* | A `$` in a compose value is read as a variable. Write `$$` instead of `$`, e.g. in `ADMIN_PASSWORD`. |
+
 ## Device API
 
 | Request | Response |

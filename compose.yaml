@@ -7,6 +7,9 @@ services:
     build: https://github.com/jaku00/apkdock.git#main
     container_name: apkdock
     restart: unless-stopped
+    dns:                                # if GitHub checks fail with "name lookup failed"
+      - 192.168.1.1                     # your router (change this)
+      - 1.1.1.1
     ports:
       - "8090:8080"                     # host:container - change the left number
     environment:

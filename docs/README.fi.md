@@ -19,4 +19,16 @@ osoita laitteet siihen ja jaa päivitykset ilman USB-johtoa tai sovelluskauppaa.
 3. Vaihda `ADMIN_PASSWORD`, vasemmanpuoleinen portti ja tarvittaessa datakansion polku. Käynnistä.
 4. Avaa `http://NAS-IP:PORTTI`. Kieli valitaan selaimen mukaan, ja sen voi vaihtaa oikean yläkulman EN/FI-valinnasta.
 
+## Vianetsintä
+
+Ylläpitosivun GitHub-rivi kertoo, miksi tarkistus epäonnistui:
+
+| Ilmoitus | Mitä tehdä |
+|---|---|
+| *nimipalvelu ei vastaa* | Kontilla ei ole toimivaa DNS:ää (yleistä Synologyssa). Lisää `compose.yaml`-tiedostoon `dns:` (reitittimen IP ja/tai `1.1.1.1`) ja käynnistä projekti uudelleen. |
+| *GitHub ei vastannut ajoissa* | Tarkista NAS:n internetyhteys. apkdock yrittää uudelleen seuraavalla kierroksella. |
+| *repoa ei löydy* | Tarkista nimi `omistaja/repo`. Yksityiset repot tarvitsevat `GITHUB_TOKEN`in. |
+| *GitHub hylkäsi pyynnön (HTTP 403/429)* | API-raja (60/tunti ilman tokenia) tai virheellinen token. Odota tai aseta `GITHUB_TOKEN`. |
+| *Docker varoittaa "The X variable is not set"* | Compose-arvossa oleva `$` tulkitaan muuttujaksi. Kirjoita `$`:n tilalle `$$`, esim. `ADMIN_PASSWORD`-salasanassa. |
+
 Asetukset, laiterajapinta ja tietoturvahuomiot: ks. [README.md](../README.md).

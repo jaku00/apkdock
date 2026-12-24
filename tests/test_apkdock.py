@@ -162,6 +162,20 @@ class ServerTests(unittest.TestCase):
         finally:
             server.gh = orig
 
+    def test_10_error_messages(self):
+        import socket
+        dns = urllib.error.URLError(socket.gaierror(-3, "Try again"))
+        self.assertEqual(server.error_status(dns)[0], "st_dns")
+        self.assertEqual(server.error_status(urllib.error.URLError(socket.timeout("timed out")))[0], "st_timeout")
+        nf = urllib.error.HTTPError("u", 404, "Not Found", {}, None)
+        self.assertEqual(server.error_status(nf)[0], "st_not_found")
+        rl = urllib.error.HTTPError("u", 403, "Forbidden", {}, None)
+        self.assertEqual(server.error_status(rl), ("st_rate_limit", {"time": server.stamp(), "code": 403}))
+        self.assertEqual(server.error_status(ValueError("x"))[0], "st_error")
+        for lang in ("en", "fi"):
+            for key, args in (("st_dns", {"host": "api.github.com"}), ("st_timeout", {}), ("st_not_found", {}), ("st_rate_limit", {"code": 403})):
+                self.assertNotIn("{", server.tr(lang, key, time="t", **args))
+
 
 if __name__ == "__main__":
     unittest.main()

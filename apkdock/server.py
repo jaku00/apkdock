@@ -21,6 +21,7 @@ import shutil
 import tempfile
 import threading
 import time
+import socket
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -30,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import apk
 
-__version__ = "1.0.0"
+__version__ = "1.0.1"
 
 DATA = os.environ.get("DATA_DIR", "/data")
 PORT = int(os.environ.get("PORT", "8080"))
@@ -267,13 +268,32 @@ def poll_repo(repo):
     status[repo] = ("st_new", {"time": stamp(), "tag": tag, "n": got}) if got else ("st_uptodate", {"time": stamp(), "tag": tag})
 
 
+ERROR_STATUSES = {"st_error", "st_dns", "st_timeout", "st_not_found", "st_rate_limit", "st_rejected"}
+
+
+def error_status(e):
+    """Turn a network/API exception into a status key the admin page can explain."""
+    t = stamp()
+    if isinstance(e, urllib.error.HTTPError):
+        if e.code == 404:
+            return ("st_not_found", {"time": t})
+        if e.code in (401, 403, 429):
+            return ("st_rate_limit", {"time": t, "code": e.code})
+    reason = e.reason if isinstance(e, urllib.error.URLError) else e
+    if isinstance(reason, socket.gaierror):
+        return ("st_dns", {"time": t, "host": "api.github.com"})
+    if isinstance(reason, (socket.timeout, TimeoutError)):
+        return ("st_timeout", {"time": t})
+    return ("st_error", {"time": t, "error": str(e)[:200]})
+
+
 def poller():
     while True:
         for repo in list(config()["repos"]):
             try:
                 poll_repo(repo)
             except Exception as e:  # network or API error: try again next round
-                status[repo] = ("st_error", {"time": stamp(), "error": str(e)[:200]})
+                status[repo] = error_status(e)
         wake.wait(POLL_MINUTES * 60)
         wake.clear()
 
@@ -571,9 +591,10 @@ def page(lang, authed, q):
         for r in cfg["repos"]:
             st = status.get(r)
             st_text = tr(lang, st[0], **st[1]) if st else tr(lang, "st_waiting")
-            h.append('<div class="row"><div class="ic" style="background:#1f2328">G</div><div class="grow"><div class="t">%s</div><div class="s">%s</div></div>'
+            bad = st is not None and st[0] in ERROR_STATUSES
+            h.append('<div class="row"><div class="ic" style="background:#1f2328">G</div><div class="grow"><div class="t">%s</div><div class="s"%s>%s</div></div>'
                      '<form method="post" action="/admin/repos"><input type="hidden" name="action" value="remove"><input type="hidden" name="repo" value="%s">'
-                     '<button class="d">%s</button></form></div>' % (esc(r), esc(st_text), esc(r), T("remove")))
+                     '<button class="d">%s</button></form></div>' % (esc(r), ' style="color:var(--red)"' if bad else '', esc(st_text), esc(r), T("remove")))
         h.append('<form class="row" method="post" action="/admin/repos"><input type="hidden" name="action" value="add">'
                  '<input type="text" name="repo" placeholder="%s"><button>%s</button></form>'
                  '<form class="row" method="post" action="/admin/poll"><div class="grow s">%s</div><button class="p">%s</button></form></div>'

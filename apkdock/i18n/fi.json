@@ -47,5 +47,9 @@
   "msg_repo_invalid": "Anna muodossa omistaja/repo",
   "msg_uploaded": "Lisätty {package} {version}",
   "msg_upload_exists": "Oli jo tallessa: {package} {version}",
-  "msg_upload_error": "Ei hyväksytty: {error}"
+  "msg_upload_error": "Ei hyväksytty: {error}",
+  "st_dns": "{time} · nimipalvelu ei vastaa ({host}): kontilla ei ole toimivaa DNS:ää. Lisää compose.yaml-tiedostoon dns: (esim. reitittimen IP ja 1.1.1.1) ja käynnistä kontti uudelleen.",
+  "st_timeout": "{time} · GitHub ei vastannut ajoissa. Tarkista NAS:n internetyhteys; yritetään uudelleen seuraavalla kierroksella.",
+  "st_not_found": "{time} · repoa ei löydy. Tarkista nimi omistaja/repo; yksityiset repot tarvitsevat GITHUB_TOKENin.",
+  "st_rate_limit": "{time} · GitHub hylkäsi pyynnön (HTTP {code}): API-raja täynnä tai token virheellinen. Odota tunti tai aseta GITHUB_TOKEN."
 }

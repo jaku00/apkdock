@@ -47,5 +47,9 @@
   "msg_repo_invalid": "Use the form owner/repo",
   "msg_uploaded": "Added {package} {version}",
   "msg_upload_exists": "Already stored: {package} {version}",
-  "msg_upload_error": "Not accepted: {error}"
+  "msg_upload_error": "Not accepted: {error}",
+  "st_dns": "{time} · name lookup failed for {host}: the container has no working DNS. Add dns: (e.g. your router's IP and 1.1.1.1) to compose.yaml and restart the container.",
+  "st_timeout": "{time} · GitHub did not answer in time. Check the NAS internet connection; will retry next round.",
+  "st_not_found": "{time} · repository not found. Check the owner/repo name; private repositories need GITHUB_TOKEN.",
+  "st_rate_limit": "{time} · GitHub refused the request (HTTP {code}): API limit reached or token invalid. Wait an hour or set GITHUB_TOKEN."
 }
