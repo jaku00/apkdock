@@ -1,4 +1,4 @@
-FROM python:3.13-alpine
+FROM python:3.15-alpine
 LABEL org.opencontainers.image.title="apkdock" \
       org.opencontainers.image.description="Self-hosted update server for your own Android apps" \
       org.opencontainers.image.source="https://github.com/jaku00/apkdock" \
