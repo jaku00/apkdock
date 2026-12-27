@@ -239,6 +239,13 @@ class ServerTests(unittest.TestCase):
         finally:
             server.MAX_DEVICES = old
 
+    def test_19_apk_paths_and_headers(self):
+        code, _ = self.req("/apk/%s/..apk" % PKG)
+        self.assertEqual(code, 404)
+        code, _ = self.req("/apk/%s/not-recorded.apk" % PKG)
+        self.assertEqual(code, 404)
+        self.assertEqual(server.header_value("a\r\nSet-Cookie: x=1"), "aSet-Cookie: x=1")
+
     def test_99_login_rate_limit(self):
         for _ in range(server.LOGIN_MAX_FAILS):
             server.login_failed("127.0.0.1")

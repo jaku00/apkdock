@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import apk
 
-__version__ = "1.1.1"
+__version__ = "1.1.2"
 
 DATA = os.environ.get("DATA_DIR", "/data")
 PORT = int(os.environ.get("PORT", "8080"))
@@ -358,10 +358,21 @@ def secret():
         return f.read().strip()
 
 
+_pw_key = None
+
+
+def password_key():
+    """Key derived from ADMIN_PASSWORD with a slow KDF (computed once). The password itself never goes into a hash."""
+    global _pw_key
+    if _pw_key is None:
+        _pw_key = hashlib.pbkdf2_hmac("sha256", PASSWORD.encode(), secret().encode(), 200_000)
+    return _pw_key
+
+
 def session_token(issued=None):
     """Signed session cookie "<issued>.<mac>". Changing ADMIN_PASSWORD or the secret ends all sessions."""
     issued = int(time.time()) if issued is None else int(issued)
-    mac = hmac.new(secret().encode(), ("admin:%s:%d" % (PASSWORD, issued)).encode(), hashlib.sha256).hexdigest()
+    mac = hmac.new(password_key(), ("admin:%d" % issued).encode(), hashlib.sha256).hexdigest()
     return "%d.%s" % (issued, mac)
 
 
@@ -401,6 +412,23 @@ SECURITY_HEADERS = {
 }
 
 
+def header_value(v):
+    """No line breaks in header values (response splitting), whatever the caller passed."""
+    return re.sub(r"[\r\n\x00]", "", str(v))
+
+
+def stored_apk(pkg, name):
+    """Path of a stored APK, only if it is a file apkdock itself recorded for that package (no path tricks)."""
+    if not PKG_RE.match(pkg):
+        return None
+    for v in versions(pkg):
+        if v["file"] == name:
+            path = os.path.realpath(os.path.join(APPS, pkg, v["file"]))
+            if path.startswith(os.path.realpath(APPS) + os.sep) and os.path.isfile(path):
+                return path, v["file"]
+    return None
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "apkdock/" + __version__
     timeout = 60   # seconds per socket operation: slow or stuck clients cannot hold threads forever
@@ -419,7 +447,7 @@ class Handler(BaseHTTPRequestHandler):
         for k, v in SECURITY_HEADERS.items():
             self.send_header(k, v)
         for k, v in (headers or {}).items():
-            self.send_header(k, v)
+            self.send_header(k, header_value(v))
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(b)
@@ -493,13 +521,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json({"error": "login required"}, 401)
             return self.json(load_json(DEVICES, {}))
         m = re.match(r"^/apk/([\w.]+)/([\w.-]+\.apk)$", u.path)
-        if m and PKG_RE.match(m.group(1)):
-            path = os.path.join(APPS, m.group(1), m.group(2))
-            if os.path.isfile(path):
+        if m:
+            found = stored_apk(m.group(1), m.group(2))
+            if found:
+                path, fname = found
                 self.send_response(200)
                 self.send_header("Content-Type", "application/vnd.android.package-archive")
                 self.send_header("Content-Length", str(os.path.getsize(path)))
-                self.send_header("Content-Disposition", 'attachment; filename="%s"' % m.group(2))
+                self.send_header("Content-Disposition", 'attachment; filename="%s"' % header_value(fname))
                 self.send_header("X-Content-Type-Options", "nosniff")
                 self.end_headers()
                 if self.command != "HEAD":
