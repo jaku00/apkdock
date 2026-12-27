@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import apk
 
-__version__ = "1.1.3"
+__version__ = "1.2.0"
 
 DATA = os.environ.get("DATA_DIR", "/data")
 PORT = int(os.environ.get("PORT", "8080"))
@@ -241,8 +241,20 @@ def delete(pkg, code):
             os.rmdir(d)
 
 
+def _num(q, key, hi):
+    """Optional non-negative integer from the device report, capped; None when missing or invalid."""
+    try:
+        v = int(q.get(key, ""))
+    except ValueError:
+        return None
+    return max(0, min(v, hi))
+
+
 def report_device(q, pkg, ip, latest):
-    """Devices describe themselves while checking: ?device=<id>&name=<name>&version=<code>&versionName=<name>"""
+    """Devices describe themselves while checking: ?device=<id>&name=<name>&version=<code>&versionName=<name>
+
+    Optional health fields: free=<MB free storage>, uptime=<s since boot>, appUptime=<s since the app started>,
+    crash=<time of the last crash, "yyyy-MM-dd HH:mm:ss">, info=<short app-specific text>."""
     dev = re.sub(r"[^\w.-]", "", q.get("device", ""))[:64]
     if not dev:
         return
@@ -255,10 +267,15 @@ def report_device(q, pkg, ip, latest):
         if dev not in d and len(d) >= MAX_DEVICES:   # anyone on the network can report: keep the list bounded
             del d[min(d, key=lambda k: d[k].get("lastSeen", ""))]
         name = re.sub(r"[\x00-\x1f\x7f]", "", q.get("name", dev))[:60]
+        crash = q.get("crash", "")
         d[dev] = {"name": name, "package": pkg, "versionCode": code,
                   "versionName": q.get("versionName", "")[:30], "ip": ip,
                   "lastSeen": datetime.now().isoformat(timespec="seconds"),
-                  "latest": latest["versionCode"] if latest else None}
+                  "latest": latest["versionCode"] if latest else None,
+                  "free": _num(q, "free", 10 ** 9), "uptime": _num(q, "uptime", 10 ** 9),
+                  "appUptime": _num(q, "appUptime", 10 ** 9),
+                  "crash": crash[:19] if re.match(r"^\d{4}-\d\d-\d\d[ T]\d\d:\d\d(:\d\d)?$", crash) else None,
+                  "info": re.sub(r"[\x00-\x1f\x7f]", "", q.get("info", ""))[:80]}
         save_json(DEVICES, d)
 
 
@@ -501,6 +518,17 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(n).decode("utf-8", "replace")
         return {k: v[0] for k, v in urllib.parse.parse_qs(raw).items()}
 
+    def client_ip(self):
+        """The device's address. Behind a reverse proxy on the same host (or Docker's gateway) the proxy's
+        X-Real-IP / X-Forwarded-For tells the real one. Shown in the device list only, never used for access."""
+        peer = self.client_address[0]
+        if peer.startswith(("127.", "172.", "::1")):
+            fwd = self.headers.get("X-Real-IP") or (self.headers.get("X-Forwarded-For") or "").split(",")[0]
+            fwd = fwd.strip()
+            if re.match(r"^[0-9a-fA-F:.]{3,45}$", fwd):
+                return fwd
+        return peer
+
     def same_origin(self):
         """Browsers send Origin with POSTs: refuse forms posted from other sites (CSRF), on top of SameSite cookies."""
         origin = self.headers.get("Origin")
@@ -520,7 +548,7 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/latest":
             pkg = q.get("package", "")
             vs = versions(pkg) if PKG_RE.match(pkg) else []
-            report_device(q, pkg, self.client_address[0], vs[0] if vs else None)
+            report_device(q, pkg, self.client_ip(), vs[0] if vs else None)
             if not vs:
                 return self.json({"error": "unknown package"}, 404)
             v = vs[0]
@@ -688,6 +716,31 @@ def human(n):
     return "%.1f MB" % (n / 1048576) if n >= 1048576 else "%d kB" % (n // 1024)
 
 
+def duration(lang, sec):
+    d, h, m = sec // 86400, sec % 86400 // 3600, sec % 3600 // 60
+    if d:
+        return tr(lang, "dur_dh", d=d, h=h)
+    return tr(lang, "dur_hm", h=h, m=m) if h else tr(lang, "dur_m", m=m)
+
+
+def health(lang, dv):
+    """Second line of a device: free storage, uptimes, last error (when the device reports them)."""
+    parts = []
+    if dv.get("free") is not None:
+        gb = dv["free"] / 1024
+        txt = tr(lang, "health_free", v=("%.1f GB" % gb) if gb >= 1 else "%d MB" % dv["free"])
+        parts.append('<span%s>%s</span>' % (' style="color:var(--orange)"' if dv["free"] < 500 else "", esc(txt)))
+    if dv.get("uptime") is not None:
+        parts.append(esc(tr(lang, "health_uptime", v=duration(lang, dv["uptime"]))))
+    if dv.get("appUptime") is not None:
+        parts.append(esc(tr(lang, "health_app", v=duration(lang, dv["appUptime"]))))
+    if dv.get("info"):
+        parts.append(esc(dv["info"]))
+    if dv.get("crash"):
+        parts.append('<span style="color:var(--red)">%s</span>' % esc(tr(lang, "health_crash", v=dv["crash"][:16])))
+    return '<div class="s">%s</div>' % " · ".join(parts) if parts else ""
+
+
 def page(lang, authed, q, nonce=""):
     T = lambda k, **kw: esc(tr(lang, k, **kw))
     h = ['<!DOCTYPE html><html lang="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
@@ -749,9 +802,10 @@ def page(lang, authed, q, nonce=""):
         ok = dv.get("latest") is None or dv.get("versionCode", 0) >= dv.get("latest", 0)
         color = "#34c759" if ok else "#ff9500"
         h.append('<div class="row"><div class="ic" style="background:%s">%s</div><div class="grow"><div class="t">%s</div>'
-                 '<div class="s">%s · %s · %s %s</div></div><span class="badge" style="background:%s">%s</span>%s</div>'
+                 '<div class="s">%s · %s · %s %s</div>%s</div><span class="badge" style="background:%s">%s</span>%s</div>'
                  % (color, "✓" if ok else "↑", esc(dv.get("name", did)), esc(dv.get("package", "")), esc(dv.get("ip", "")),
-                    T("seen"), esc(dv.get("lastSeen", "").replace("T", " ")[:16]), color, esc(dv.get("versionName") or dv.get("versionCode")),
+                    T("seen"), esc(dv.get("lastSeen", "").replace("T", " ")[:16]), health(lang, dv),
+                    color, esc(dv.get("versionName") or dv.get("versionCode")),
                     ('<form method="post" action="/admin/forget"><input type="hidden" name="device" value="%s"><button class="d">%s</button></form>'
                      % (esc(did), T("remove"))) if authed else ""))
     h.append('</div><div class="ft">%s</div>' % T("devices_hint"))

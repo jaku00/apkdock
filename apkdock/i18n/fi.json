@@ -52,5 +52,12 @@
   "st_timeout": "{time} · GitHub ei vastannut ajoissa. Tarkista NAS:n internetyhteys; yritetään uudelleen seuraavalla kierroksella.",
   "st_not_found": "{time} · repoa ei löydy. Tarkista nimi omistaja/repo; yksityiset repot tarvitsevat GITHUB_TOKENin.",
   "st_rate_limit": "{time} · GitHub hylkäsi pyynnön (HTTP {code}): API-raja täynnä tai token virheellinen. Odota tunti tai aseta GITHUB_TOKEN.",
-  "msg_login_blocked": "Liian monta väärää salasanaa. Yritä uudelleen {n} minuutin kuluttua."
+  "msg_login_blocked": "Liian monta väärää salasanaa. Yritä uudelleen {n} minuutin kuluttua.",
+  "health_free": "vapaa {v}",
+  "health_uptime": "päällä {v}",
+  "health_app": "sovellus käynnissä {v}",
+  "health_crash": "viimeisin virhe {v}",
+  "dur_dh": "{d} pv {h} h",
+  "dur_hm": "{h} h {m} min",
+  "dur_m": "{m} min"
 }

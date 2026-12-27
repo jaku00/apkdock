@@ -52,5 +52,12 @@
   "st_timeout": "{time} · GitHub did not answer in time. Check the NAS internet connection; will retry next round.",
   "st_not_found": "{time} · repository not found. Check the owner/repo name; private repositories need GITHUB_TOKEN.",
   "st_rate_limit": "{time} · GitHub refused the request (HTTP {code}): API limit reached or token invalid. Wait an hour or set GITHUB_TOKEN.",
-  "msg_login_blocked": "Too many wrong passwords. Try again in {n} minutes."
+  "msg_login_blocked": "Too many wrong passwords. Try again in {n} minutes.",
+  "health_free": "free {v}",
+  "health_uptime": "on for {v}",
+  "health_app": "app running {v}",
+  "health_crash": "last error {v}",
+  "dur_dh": "{d} d {h} h",
+  "dur_hm": "{h} h {m} min",
+  "dur_m": "{m} min"
 }

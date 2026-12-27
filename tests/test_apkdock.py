@@ -246,6 +246,22 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(code, 404)
         self.assertEqual(server.header_value("a\r\nSet-Cookie: x=1"), "aSet-Cookie: x=1")
 
+    def test_20_device_health(self):
+        self.req("/api/latest?package=%s&device=hl&name=Hall&version=1&free=2048&uptime=90061&appUptime=3700"
+                 "&crash=2026-12-24%%2015:13:22&info=286%%20photos" % PKG)
+        d = server.load_json(server.DEVICES, {})["hl"]
+        self.assertEqual((d["free"], d["uptime"], d["appUptime"], d["crash"], d["info"]),
+                         (2048, 90061, 3700, "2026-12-24 15:13:22", "286 photos"))
+        self.req("/api/latest?package=%s&device=hl2&free=abc&crash=<script>" % PKG)
+        d2 = server.load_json(server.DEVICES, {})["hl2"]
+        self.assertEqual((d2["free"], d2["crash"]), (None, None))
+        self.login()
+        code, body = self.req("/?lang=fi")
+        self.assertIn("vapaa 2.0 GB".encode(), body)
+        self.assertIn("päällä 1 pv 1 h".encode(), body)
+        self.assertIn("viimeisin virhe 2026-12-24 15:13".encode(), body)
+        self.req("/?lang=en")
+
     def test_99_login_rate_limit(self):
         for _ in range(server.LOGIN_MAX_FAILS):
             server.login_failed("127.0.0.1")

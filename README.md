@@ -85,6 +85,10 @@ The GitHub row on the admin page explains failed checks:
 Optional parameters on `/api/latest` put the device on the devices list:
 `device` (stable id, e.g. `ANDROID_ID`), `name`, `version` (installed versionCode), `versionName`.
 
+Devices can also report their health, shown under the device on the admin page: `free` (MB of free storage),
+`uptime` (seconds since boot), `appUptime` (seconds since the app started), `crash` (time of the last crash,
+`yyyy-MM-dd HH:mm:ss`) and `info` (a short app-specific text, e.g. `286 photos`).
+
 ```
 GET /api/latest?package=com.example.app&device=3f2a9c&name=Living%20room&version=20100&versionName=2.1.0
 ```
@@ -92,7 +96,8 @@ GET /api/latest?package=com.example.app&device=3f2a9c&name=Living%20room&version
 A client should:
 
 1. compare `versionCode` with its own and offer the update only if it is higher,
-2. download `url`, check the file's SHA-256 against `sha256`,
+2. download `url`, check the file's SHA-256 against `sha256`, and check that the APK has the same package name and
+   signing certificate as the installed app (important for a Device Owner app, which installs without asking),
 3. install it with `PackageInstaller` (silent for a Device Owner app, otherwise Android asks),
 4. clean up abandoned install sessions on start.
 
