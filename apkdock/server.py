@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import apk
 
-__version__ = "1.1.2"
+__version__ = "1.1.3"
 
 DATA = os.environ.get("DATA_DIR", "/data")
 PORT = int(os.environ.get("PORT", "8080"))
@@ -143,8 +143,21 @@ def config():
     return cfg
 
 
+def known_package(name):
+    """The stored package folder with this exact name, taken from the directory listing (never from the request)."""
+    if not isinstance(name, str) or not PKG_RE.match(name) or not os.path.isdir(APPS):
+        return None
+    for entry in os.listdir(APPS):
+        if entry == name:
+            return entry
+    return None
+
+
 def versions(pkg):
     """All stored versions of a package, newest first."""
+    pkg = known_package(pkg)
+    if pkg is None:
+        return []
     d = os.path.join(APPS, pkg)
     out = []
     if os.path.isdir(d):
@@ -419,7 +432,8 @@ def header_value(v):
 
 def stored_apk(pkg, name):
     """Path of a stored APK, only if it is a file apkdock itself recorded for that package (no path tricks)."""
-    if not PKG_RE.match(pkg):
+    pkg = known_package(pkg)
+    if pkg is None:
         return None
     for v in versions(pkg):
         if v["file"] == name:
