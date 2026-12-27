@@ -188,6 +188,7 @@ class ServerTests(unittest.TestCase):
     def test_14_security_headers(self):
         r = urllib.request.urlopen(self.base + "/")
         self.assertEqual(r.headers["X-Frame-Options"], "DENY")
+        self.assertEqual(r.headers["Referrer-Policy"], "same-origin")   # no-referrer would make forms send Origin: null
         self.assertIn("frame-ancestors 'none'", r.headers["Content-Security-Policy"])
         nonce = r.headers["Content-Security-Policy"].split("'nonce-")[1].split("'")[0]
         self.assertNotIn(b"onsubmit=", r.read())

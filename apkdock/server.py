@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import apk
 
-__version__ = "1.1.0"
+__version__ = "1.1.1"
 
 DATA = os.environ.get("DATA_DIR", "/data")
 PORT = int(os.environ.get("PORT", "8080"))
@@ -396,7 +396,8 @@ def login_failed(ip):
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
-    "Referrer-Policy": "no-referrer",
+    # "same-origin", not "no-referrer": with no-referrer browsers send "Origin: null" on form posts (CSRF check)
+    "Referrer-Policy": "same-origin",
 }
 
 
