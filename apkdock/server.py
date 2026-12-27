@@ -31,16 +31,27 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import apk
 
-__version__ = "1.0.1"
+__version__ = "1.1.0"
 
 DATA = os.environ.get("DATA_DIR", "/data")
 PORT = int(os.environ.get("PORT", "8080"))
 PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
+if PASSWORD in ("change-me", "changeme", "password", "admin"):
+    # the example value from compose.yaml must never open the admin page
+    print("apkdock: ADMIN_PASSWORD is still the example value - the admin page stays disabled", flush=True)
+    # empty means "admin page disabled"
+    PASSWORD = ""  # nosec B105
+elif PASSWORD and len(PASSWORD) < 10:
+    print("apkdock: warning - ADMIN_PASSWORD is short; use at least 10 characters", flush=True)
 TOKEN = os.environ.get("GITHUB_TOKEN", "")
 POLL_MINUTES = max(5, int(os.environ.get("POLL_MINUTES", "60")))
 KEEP = max(1, int(os.environ.get("KEEP_VERSIONS", "5")))
 MAX_UPLOAD = int(os.environ.get("MAX_UPLOAD_MB", "200")) * 1024 * 1024
 DEFAULT_LANG = os.environ.get("DEFAULT_LANG", "en")
+SESSION_DAYS = 30
+MAX_DEVICES = 500
+LOGIN_MAX_FAILS = 5            # per address ...
+LOGIN_WINDOW = 15 * 60         # ... within this many seconds, then wait until the window has passed
 
 PKG_RE = re.compile(r"^[A-Za-z][\w]*(\.[A-Za-z][\w]*)+$")
 REPO_RE = re.compile(r"^[\w.-]+/[\w.-]+$")
@@ -102,11 +113,26 @@ def save_json(path, obj):
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(obj, f, ensure_ascii=False, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
+    if path == CONFIG and os.path.exists(path):
+        shutil.copyfile(path, path + ".bak")   # last good copy: the pins must survive a damaged file
     os.replace(tmp, path)
+
+
+class ConfigError(RuntimeError):
+    pass
 
 
 def config():
     cfg = load_json(CONFIG, None)
+    if cfg is None and os.path.exists(CONFIG):
+        # Never start over silently: that would forget the signing key pins.
+        cfg = load_json(CONFIG + ".bak", None)
+        if cfg is None:
+            raise ConfigError("%s is damaged and no backup could be read; fix or remove it" % CONFIG)
+        print("apkdock: config.json was damaged, restored from config.json.bak", flush=True)
+        save_json(CONFIG, cfg)
     if cfg is None:
         env = [r.strip() for r in os.environ.get("GITHUB_REPOS", "").split(",") if r.strip()]
         cfg = {"repos": env}
@@ -213,7 +239,10 @@ def report_device(q, pkg, ip, latest):
         code = 0
     with lock:
         d = load_json(DEVICES, {})
-        d[dev] = {"name": q.get("name", dev)[:60], "package": pkg, "versionCode": code,
+        if dev not in d and len(d) >= MAX_DEVICES:   # anyone on the network can report: keep the list bounded
+            del d[min(d, key=lambda k: d[k].get("lastSeen", ""))]
+        name = re.sub(r"[\x00-\x1f\x7f]", "", q.get("name", dev))[:60]
+        d[dev] = {"name": name, "package": pkg, "versionCode": code,
                   "versionName": q.get("versionName", "")[:30], "ip": ip,
                   "lastSeen": datetime.now().isoformat(timespec="seconds"),
                   "latest": latest["versionCode"] if latest else None}
@@ -223,10 +252,27 @@ def report_device(q, pkg, ip, latest):
 # ---------------------------------------------------------------- GitHub
 
 def gh(url, accept="application/vnd.github+json"):
+    if not url.startswith("https://api.github.com/"):   # only ever talk to the GitHub API over HTTPS
+        raise ValueError("unexpected URL " + url[:80])
     req = urllib.request.Request(url, headers={"Accept": accept, "User-Agent": "apkdock/" + __version__})
     if TOKEN:
-        req.add_header("Authorization", "Bearer " + TOKEN)
-    return urllib.request.urlopen(req, timeout=60)
+        # not forwarded when GitHub redirects the download to its storage host
+        req.add_unredirected_header("Authorization", "Bearer " + TOKEN)
+    # https://api.github.com only (checked above)
+    return urllib.request.urlopen(req, timeout=60)  # nosec B310
+
+
+def download(resp, out, limit):
+    """Copy a response to a file, at most `limit` bytes."""
+    total = 0
+    while True:
+        chunk = resp.read(1 << 20)
+        if not chunk:
+            return total
+        total += len(chunk)
+        if total > limit:
+            raise ValueError("download larger than MAX_UPLOAD_MB")
+        out.write(chunk)
 
 
 def stamp():
@@ -247,18 +293,22 @@ def poll_repo(repo):
         key = "%s#%s" % (repo, a["id"])
         if config()["seen"].get(key):
             continue
+        if a.get("size", 0) > MAX_UPLOAD:
+            continue
         fd, tmp = tempfile.mkstemp(suffix=".apk", dir=DATA)
-        with os.fdopen(fd, "wb") as out, gh(a["url"], "application/octet-stream") as r:
-            shutil.copyfileobj(r, out)
         try:
+            with os.fdopen(fd, "wb") as out, gh(a["url"], "application/octet-stream") as r:
+                download(r, out, MAX_UPLOAD)
             meta, new = store(tmp, "GitHub %s %s" % (repo, tag), rel.get("body") or "")
             seen = meta.get("versionCode", True)
         except SignerMismatch as e:
-            os.remove(tmp)
             seen = "rejected"
             status[repo] = ("st_rejected", {"time": stamp(), "tag": tag, "got": e.got[:12], "pinned": e.pinned[:12]})
         else:
             got += int(new)
+        finally:
+            if os.path.exists(tmp):   # failed or rejected downloads never stay on the disk
+                os.remove(tmp)
         with lock:
             cfg = config()
             cfg["seen"][key] = seen
@@ -308,12 +358,51 @@ def secret():
         return f.read().strip()
 
 
-def session_token():
-    return hmac.new(secret().encode(), ("admin:" + PASSWORD).encode(), hashlib.sha256).hexdigest()
+def session_token(issued=None):
+    """Signed session cookie "<issued>.<mac>". Changing ADMIN_PASSWORD or the secret ends all sessions."""
+    issued = int(time.time()) if issued is None else int(issued)
+    mac = hmac.new(secret().encode(), ("admin:%s:%d" % (PASSWORD, issued)).encode(), hashlib.sha256).hexdigest()
+    return "%d.%s" % (issued, mac)
+
+
+def session_valid(value):
+    try:
+        issued = int(value.split(".", 1)[0])
+    except ValueError:
+        return False
+    if not 0 <= time.time() - issued <= SESSION_DAYS * 86400:
+        return False
+    return hmac.compare_digest(value, session_token(issued))
+
+
+_fails = {}   # address -> [timestamps of failed logins]
+
+
+def login_blocked(ip):
+    now = time.time()
+    with lock:
+        recent = [t for t in _fails.get(ip, []) if now - t < LOGIN_WINDOW]
+        _fails[ip] = recent
+        if len(_fails) > 10000:   # bounded memory
+            _fails.clear()
+        return len(recent) >= LOGIN_MAX_FAILS
+
+
+def login_failed(ip):
+    with lock:
+        _fails.setdefault(ip, []).append(time.time())
+
+
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+}
 
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "apkdock/" + __version__
+    timeout = 60   # seconds per socket operation: slow or stuck clients cannot hold threads forever
 
     def log_message(self, fmt, *args):
         if self.path.startswith(("/api/", "/apk/")) or self.command == "POST":
@@ -326,6 +415,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(b)))
         self.send_header("Cache-Control", "no-store")
+        for k, v in SECURITY_HEADERS.items():
+            self.send_header(k, v)
         for k, v in (headers or {}).items():
             self.send_header(k, v)
         self.end_headers()
@@ -347,12 +438,32 @@ class Handler(BaseHTTPRequestHandler):
     def authed(self):
         if not PASSWORD:
             return False
-        c = SimpleCookie(self.headers.get("Cookie", ""))
-        return "sess" in c and hmac.compare_digest(c["sess"].value, session_token())
+        try:
+            c = SimpleCookie(self.headers.get("Cookie", ""))
+        except Exception:
+            return False
+        return "sess" in c and session_valid(c["sess"].value)
+
+    def length(self):
+        try:
+            n = int(self.headers.get("Content-Length", "0") or 0)
+        except ValueError:
+            return -1
+        return n
 
     def form(self):
-        n = int(self.headers.get("Content-Length", "0") or 0)
-        return {k: v[0] for k, v in urllib.parse.parse_qs(self.rfile.read(min(n, 65536)).decode("utf-8")).items()}
+        n = self.length()
+        if n < 0 or n > 65536:
+            return {}
+        raw = self.rfile.read(n).decode("utf-8", "replace")
+        return {k: v[0] for k, v in urllib.parse.parse_qs(raw).items()}
+
+    def same_origin(self):
+        """Browsers send Origin with POSTs: refuse forms posted from other sites (CSRF), on top of SameSite cookies."""
+        origin = self.headers.get("Origin")
+        if not origin or origin == "null":
+            return origin is None
+        return urllib.parse.urlparse(origin).netloc == self.headers.get("Host", "")
 
     # -------- GET
     def do_HEAD(self):
@@ -376,7 +487,9 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/apps":
             return self.json({p: [{k: v.get(k) for k in ("versionCode", "versionName", "sha256", "size", "signer", "source", "notes", "added")}
                                   for v in versions(p)] for p in packages()})
-        if u.path == "/api/devices":
+        if u.path == "/api/devices":   # names and addresses: admins only
+            if not self.authed():
+                return self.json({"error": "login required"}, 401)
             return self.json(load_json(DEVICES, {}))
         m = re.match(r"^/apk/([\w.]+)/([\w.-]+\.apk)$", u.path)
         if m and PKG_RE.match(m.group(1)):
@@ -386,6 +499,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header("Content-Type", "application/vnd.android.package-archive")
                 self.send_header("Content-Length", str(os.path.getsize(path)))
                 self.send_header("Content-Disposition", 'attachment; filename="%s"' % m.group(2))
+                self.send_header("X-Content-Type-Options", "nosniff")
                 self.end_headers()
                 if self.command != "HEAD":
                     with open(path, "rb") as f:
@@ -396,24 +510,36 @@ class Handler(BaseHTTPRequestHandler):
             return self.redirect("/", {"Set-Cookie": "sess=; Max-Age=0; Path=/; HttpOnly; SameSite=Strict"})
         if u.path == "/":
             lang = pick_lang(self, q)
-            headers = {"Set-Cookie": "lang=%s; Path=/; Max-Age=31536000; SameSite=Lax" % lang} if "lang" in q else None
-            return self.send(200, page(lang, self.authed(), q), headers=headers)
+            nonce = secrets.token_urlsafe(16)
+            headers = {"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-%s'; "
+                                                  "connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'" % nonce}
+            if "lang" in q:
+                headers["Set-Cookie"] = "lang=%s; Path=/; Max-Age=31536000; SameSite=Lax" % lang
+            return self.send(200, page(lang, self.authed(), q, nonce), headers=headers)
         self.send(404, "not found", "text/plain")
 
     # -------- POST
     def do_POST(self):
         u = urllib.parse.urlparse(self.path)
+        if not self.same_origin():
+            return self.send(403, "cross-site request refused", "text/plain")
         if u.path == "/login":
+            ip = self.client_address[0]
+            if login_blocked(ip):
+                return self.back("msg_login_blocked", n=LOGIN_WINDOW // 60)
             f = self.form()
-            if PASSWORD and hmac.compare_digest(f.get("password", ""), PASSWORD):
-                return self.redirect("/", {"Set-Cookie": "sess=%s; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000" % session_token()})
+            if PASSWORD and hmac.compare_digest(f.get("password", "").encode(), PASSWORD.encode()):
+                _fails.pop(ip, None)
+                return self.redirect("/", {"Set-Cookie": "sess=%s; Path=/; HttpOnly; SameSite=Strict; Max-Age=%d"
+                                                         % (session_token(), SESSION_DAYS * 86400)})
+            login_failed(ip)
             time.sleep(1)
             return self.back("msg_bad_password")
         if not self.authed():
             return self.send(401, "login required", "text/plain")
 
         if u.path == "/admin/upload":
-            n = int(self.headers.get("Content-Length", "0") or 0)
+            n = self.length()
             if n <= 0 or n > MAX_UPLOAD:
                 return self.json({"error": "missing or too large"}, 400)
             fd, tmp = tempfile.mkstemp(suffix=".apk", dir=DATA)
@@ -425,6 +551,9 @@ class Handler(BaseHTTPRequestHandler):
                         break
                     out.write(chunk)
                     left -= len(chunk)
+            if left > 0:   # the browser went away in the middle of the upload
+                os.remove(tmp)
+                return self.json({"error": "upload incomplete"}, 400)
             try:
                 name = urllib.parse.unquote(self.headers.get("X-Filename", "upload"))
                 notes = urllib.parse.unquote(self.headers.get("X-Notes", ""))
@@ -503,7 +632,7 @@ details summary{cursor:pointer;color:var(--blue)}
 """
 
 COLORS = ["#007aff", "#ff9500", "#34c759", "#af52de", "#ff2d55", "#30b0c7", "#5856d6"]
-MESSAGES = {"msg_bad_password", "msg_deleted", "msg_unpinned", "msg_forgotten", "msg_polling",
+MESSAGES = {"msg_bad_password", "msg_login_blocked", "msg_deleted", "msg_unpinned", "msg_forgotten", "msg_polling",
             "msg_repo_added", "msg_repo_removed", "msg_repo_invalid", "msg_uploaded", "msg_upload_exists", "msg_upload_error"}
 
 
@@ -515,7 +644,7 @@ def human(n):
     return "%.1f MB" % (n / 1048576) if n >= 1048576 else "%d kB" % (n // 1024)
 
 
-def page(lang, authed, q):
+def page(lang, authed, q, nonce=""):
     T = lambda k, **kw: esc(tr(lang, k, **kw))
     h = ['<!DOCTYPE html><html lang="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
          '<title>apkdock</title><style>%s</style></head><body><div class="w">' % (lang, CSS)]
@@ -527,8 +656,8 @@ def page(lang, authed, q):
     m = q.get("m", "")
     if m in MESSAGES:
         params = {k: v for k, v in q.items() if k not in ("m", "lang")}
-        h.append('<div class="msg%s">%s</div>' % (" err" if m in ("msg_bad_password", "msg_repo_invalid", "msg_upload_error") else "",
-                                                 esc(tr(lang, m, **params))))
+        h.append('<div class="msg%s">%s</div>' % (" err" if m in ("msg_bad_password", "msg_login_blocked", "msg_repo_invalid", "msg_upload_error") else "",
+                                                 esc(tr(lang, m, **{k: v[:200] for k, v in params.items()}))))
 
     if not authed:
         if not PASSWORD:
@@ -553,7 +682,7 @@ def page(lang, authed, q):
                  '<div class="s">%s <code title="%s">%s…</code></div></div><span class="badge">%s</span>%s</div>'
                  % (COLORS[i % len(COLORS)], esc(p.split(".")[-1][:1].upper()), esc(p), T("pinned_key"), esc(pin), esc(pin[:16]),
                     esc(vs[0]["versionName"]),
-                    ('<form method="post" action="/admin/unpin" onsubmit="return confirm(%s)"><input type="hidden" name="package" value="%s">'
+                    ('<form method="post" action="/admin/unpin" data-confirm="%s"><input type="hidden" name="package" value="%s">'
                      '<button class="d">%s</button></form>' % (esc(json.dumps(tr(lang, "unpin_confirm"))), esc(p), T("unpin"))) if authed and pin else ""))
         for v in vs:
             notes = v.get("notes", "")
@@ -563,7 +692,7 @@ def page(lang, authed, q):
                         ('<details class="s"><summary>%s</summary><div style="white-space:pre-wrap;margin-top:4px">%s</div></details>'
                          % (T("changes"), esc(notes))) if notes else "",
                         esc(p), esc(v["file"]), T("download"),
-                        ('<form method="post" action="/admin/delete" onsubmit="return confirm(%s)"><input type="hidden" name="package" value="%s">'
+                        ('<form method="post" action="/admin/delete" data-confirm="%s"><input type="hidden" name="package" value="%s">'
                          '<input type="hidden" name="code" value="%d"><button class="d">%s</button></form>'
                          % (esc(json.dumps(tr(lang, "delete_confirm", version=v["versionName"]))), esc(p), v["versionCode"], T("delete"))) if authed else ""))
     h.append('</div><div class="ft">%s</div>' % T("keep_hint", n=KEEP))
@@ -600,7 +729,7 @@ def page(lang, authed, q):
                  '<form class="row" method="post" action="/admin/poll"><div class="grow s">%s</div><button class="p">%s</button></form></div>'
                  % (T("repo_placeholder"), T("add"), T("poll_hint", n=POLL_MINUTES), T("poll_now")))
         js_msgs = json.dumps({k: tr(lang, k) for k in ("uploading", "msg_uploaded", "msg_upload_exists", "msg_upload_error")}, ensure_ascii=False)
-        h.append("""<script>
+        h.append("""<script nonce="%s">
 const M=%s,d=document.getElementById('drop'),f=document.getElementById('file'),t=document.getElementById('dt');
 async function up(file){if(!file)return;t.textContent=M.uploading.replace('{name}',file.name);
  const r=await fetch('/admin/upload',{method:'POST',headers:{'Content-Type':'application/vnd.android.package-archive',
@@ -612,7 +741,10 @@ f.onchange=()=>up(f.files[0]);
 ['dragenter','dragover'].forEach(e=>d.addEventListener(e,ev=>{ev.preventDefault();d.classList.add('on')}));
 ['dragleave','drop'].forEach(e=>d.addEventListener(e,ev=>{ev.preventDefault();d.classList.remove('on')}));
 d.addEventListener('drop',ev=>up(ev.dataTransfer.files[0]));
-</script>""" % js_msgs)
+</script>""" % (nonce, js_msgs))
+    # confirmations without inline event handlers (the Content-Security-Policy allows only this script)
+    h.append('<script nonce="%s">document.querySelectorAll("form[data-confirm]").forEach(f=>f.addEventListener("submit",'
+             'e=>{if(!confirm(JSON.parse(f.dataset.confirm)))e.preventDefault()}))</script>' % nonce)
     h.append('<div class="ft" style="text-align:center;margin-top:30px">apkdock %s · <a href="https://github.com/jaku00/apkdock">GitHub</a></div>'
              % __version__)
     h.append("</div></body></html>")
@@ -621,11 +753,20 @@ d.addEventListener('drop',ev=>up(ev.dataTransfer.files[0]));
 
 def main():
     os.makedirs(APPS, exist_ok=True)
+    for n in os.listdir(DATA):   # leftovers of downloads interrupted by a restart
+        if n.startswith("tmp") and n.endswith(".apk"):
+            try:
+                os.remove(os.path.join(DATA, n))
+            except OSError:
+                pass
     config()
     threading.Thread(target=poller, daemon=True).start()
     print("apkdock %s listening on :%d, data in %s, polling GitHub every %d min"
           % (__version__, PORT, DATA, POLL_MINUTES), flush=True)
-    ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
+    # a LAN server inside a container: listens on all interfaces of the container
+    httpd = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)  # nosec B104
+    httpd.daemon_threads = True
+    httpd.serve_forever()
 
 
 if __name__ == "__main__":

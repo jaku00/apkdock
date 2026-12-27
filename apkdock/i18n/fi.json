@@ -51,5 +51,6 @@
   "st_dns": "{time} · nimipalvelu ei vastaa ({host}): kontilla ei ole toimivaa DNS:ää. Lisää compose.yaml-tiedostoon dns: (esim. reitittimen IP ja 1.1.1.1) ja käynnistä kontti uudelleen.",
   "st_timeout": "{time} · GitHub ei vastannut ajoissa. Tarkista NAS:n internetyhteys; yritetään uudelleen seuraavalla kierroksella.",
   "st_not_found": "{time} · repoa ei löydy. Tarkista nimi omistaja/repo; yksityiset repot tarvitsevat GITHUB_TOKENin.",
-  "st_rate_limit": "{time} · GitHub hylkäsi pyynnön (HTTP {code}): API-raja täynnä tai token virheellinen. Odota tunti tai aseta GITHUB_TOKEN."
+  "st_rate_limit": "{time} · GitHub hylkäsi pyynnön (HTTP {code}): API-raja täynnä tai token virheellinen. Odota tunti tai aseta GITHUB_TOKEN.",
+  "msg_login_blocked": "Liian monta väärää salasanaa. Yritä uudelleen {n} minuutin kuluttua."
 }

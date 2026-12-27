@@ -120,6 +120,7 @@ class ServerTests(unittest.TestCase):
         self.assertIn("different key", j["error"])
 
     def test_06_devices(self):
+        self.login()
         code, body = self.req("/api/devices")
         d = json.loads(body)["dev1"]
         self.assertEqual((d["name"], d["versionCode"], d["latest"]), ("Hall", 1, 2))
@@ -161,6 +162,88 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(server.config()["seen"]["owner/app#99"], "rejected")
         finally:
             server.gh = orig
+
+    def test_11_devices_need_login(self):
+        r = urllib.request.Request(self.base + "/api/devices")
+        try:
+            urllib.request.urlopen(r)
+            self.fail("expected 401")
+        except urllib.error.HTTPError as e:
+            self.assertEqual(e.code, 401)
+
+    def test_12_cross_site_post_refused(self):
+        self.login()
+        code, _ = self.req("/admin/poll", b"", {"Origin": "http://evil.example"})
+        self.assertEqual(code, 403)
+        code, _ = self.req("/admin/poll", b"", {"Origin": "http://127.0.0.1:%d" % self.httpd.server_address[1]})
+        self.assertEqual(code, 200)   # 303 to the page, followed
+
+    def test_13_session_expires(self):
+        self.assertTrue(server.session_valid(server.session_token()))
+        old = server.session_token(server.time.time() - (server.SESSION_DAYS + 1) * 86400)
+        self.assertFalse(server.session_valid(old))
+        self.assertFalse(server.session_valid("123.abc"))
+        self.assertFalse(server.session_valid("garbage"))
+
+    def test_14_security_headers(self):
+        r = urllib.request.urlopen(self.base + "/")
+        self.assertEqual(r.headers["X-Frame-Options"], "DENY")
+        self.assertIn("frame-ancestors 'none'", r.headers["Content-Security-Policy"])
+        nonce = r.headers["Content-Security-Policy"].split("'nonce-")[1].split("'")[0]
+        self.assertNotIn(b"onsubmit=", r.read())
+
+    def test_15_malformed_and_oversized_apks(self):
+        import zipfile
+        bad = os.path.join(DATA, "loop.apk")
+        with zipfile.ZipFile(bad, "w") as z:     # chunk of size 0 used to loop forever
+            z.writestr("AndroidManifest.xml", b"\x03\x00\x08\x00\x10\x00\x00\x00" + b"\x01\x00\x1c\x00\x00\x00\x00\x00")
+        with self.assertRaises(ValueError):
+            apk.read_manifest(bad)
+        big = os.path.join(DATA, "bomb.apk")
+        with zipfile.ZipFile(big, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("AndroidManifest.xml", b"\0" * (apk.MAX_MEMBER + 10))
+        with self.assertRaises(ValueError):
+            apk.read_manifest(big)
+
+    def test_16_download_limit(self):
+        src = io.BytesIO(b"x" * 3000)
+        with self.assertRaises(ValueError):
+            server.download(src, io.BytesIO(), 2000)
+        self.assertEqual(server.download(io.BytesIO(b"abc"), io.BytesIO(), 2000), 3)
+
+    def test_17_damaged_config_restored_from_backup(self):
+        with server.lock:
+            cfg = server.config()
+            server.save_json(server.CONFIG, cfg)          # makes config.json.bak
+            pins = dict(server.config()["pins"])
+            with open(server.CONFIG, "w") as f:
+                f.write("{broken")
+            self.assertEqual(server.config()["pins"], pins)
+            os.remove(server.CONFIG + ".bak")
+            with open(server.CONFIG, "w") as f:
+                f.write("{broken")
+            with self.assertRaises(server.ConfigError):
+                server.config()
+            server.save_json(server.CONFIG, cfg)
+
+    def test_18_device_list_bounded(self):
+        old = server.MAX_DEVICES
+        server.MAX_DEVICES = 3
+        try:
+            for i in range(6):
+                self.req("/api/latest?package=%s&device=d%d&name=N%%0a%d" % (PKG, i, i))
+            d = server.load_json(server.DEVICES, {})
+            self.assertLessEqual(len(d), 3)
+            self.assertNotIn("\n", "".join(v["name"] for v in d.values()))
+        finally:
+            server.MAX_DEVICES = old
+
+    def test_99_login_rate_limit(self):
+        for _ in range(server.LOGIN_MAX_FAILS):
+            server.login_failed("127.0.0.1")
+        code, body = self.req("/login", b"password=secret")
+        self.assertIn(b"Too many", body)
+        server._fails.clear()
 
     def test_10_error_messages(self):
         import socket

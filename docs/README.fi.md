@@ -19,6 +19,13 @@ osoita laitteet siihen ja jaa päivitykset ilman USB-johtoa tai sovelluskauppaa.
 3. Vaihda `ADMIN_PASSWORD`, vasemmanpuoleinen portti ja tarvittaessa datakansion polku. Käynnistä.
 4. Avaa `http://NAS-IP:PORTTI`. Kieli valitaan selaimen mukaan, ja sen voi vaihtaa oikean yläkulman EN/FI-valinnasta.
 
+## Tietoturva
+
+Pidä apkdock kotiverkossa, älä avaa porttia internetiin. Allekirjoitusavain lukitaan sovelluskohtaisesti,
+ylläpitosivu vaatii `ADMIN_PASSWORD`-salasanan (vähintään 10 merkkiä; esimerkkiarvo `change-me` pitää sivun pois
+päältä), istunto vanhenee 30 päivässä, toistuvat väärät salasanat hidastetaan, toiselta sivustolta lähetetyt
+pyynnöt hylätään ja laitelista vaatii kirjautumisen. Lisätiedot: [SECURITY.md](../SECURITY.md).
+
 ## Vianetsintä
 
 Ylläpitosivun GitHub-rivi kertoo, miksi tarkistus epäonnistui:

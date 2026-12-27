@@ -7,13 +7,15 @@ services:
     build: https://github.com/jaku00/apkdock.git#main
     container_name: apkdock
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true          # the server never needs to gain privileges
     dns:                                # if GitHub checks fail with "name lookup failed"
       - 192.168.1.1                     # your router (change this)
       - 1.1.1.1
     ports:
       - "8090:8080"                     # host:container - change the left number
     environment:
-      ADMIN_PASSWORD: "change-me"       # admin page password
+      ADMIN_PASSWORD: "change-me"       # admin page password (10+ characters; the admin page stays off until changed)
       GITHUB_REPOS: ""                  # comma separated owner/repo list, e.g. "jaku00/motionframe"
       POLL_MINUTES: "60"
       KEEP_VERSIONS: "5"

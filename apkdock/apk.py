@@ -4,6 +4,19 @@ import struct
 import zipfile
 
 ATTR_IDS = {0x0101021B: "versionCode", 0x0101021C: "versionName"}
+MAX_MEMBER = 8 * 1024 * 1024   # manifest / signature files larger than this are not real (zip bomb guard)
+
+
+def _read_member(z, name):
+    """Read a small zip member; refuses oversized entries instead of inflating them."""
+    info = z.getinfo(name)
+    if info.file_size > MAX_MEMBER:
+        raise ValueError("%s is too large (%d bytes)" % (name, info.file_size))
+    with z.open(info) as f:
+        data = f.read(MAX_MEMBER + 1)
+    if len(data) > MAX_MEMBER:
+        raise ValueError("%s is too large" % name)
+    return data
 
 
 def _strings(buf, off):
@@ -33,11 +46,13 @@ def _strings(buf, off):
 def read_manifest(path):
     """Return {'package', 'versionCode', 'versionName'} from the binary AndroidManifest.xml."""
     with zipfile.ZipFile(path) as z:
-        buf = z.read("AndroidManifest.xml")
+        buf = _read_member(z, "AndroidManifest.xml")
     off = 8
     strings, res_ids = [], []
     while off < len(buf):
         typ, hsize, size = struct.unpack_from("<HHI", buf, off)
+        if size < 8 or off + size > len(buf):      # malformed chunk: would loop forever or read past the end
+            raise ValueError("malformed AndroidManifest.xml")
         if typ == 0x0001:
             strings, _ = _strings(buf, off)
         elif typ == 0x0180:
@@ -109,6 +124,8 @@ def _v2_certs(data):
         return None
     size = struct.unpack_from("<Q", data, cd_off - 24)[0]
     start = cd_off - size - 8
+    if size < 32 or start < 0:
+        return None
     p, end = start + 8, cd_off - 24
     while p + 12 <= end:
         ln, bid = struct.unpack_from("<QI", data, p)
@@ -128,13 +145,20 @@ def _v2_certs(data):
 def signer_sha256(path):
     """SHA-256 of the signing certificate, identical to `apksigner verify --print-certs`."""
     import hashlib
+    import mmap
     with open(path, "rb") as f:
-        data = f.read()
-    cert = _v2_certs(data)
+        # memory-mapped: a 200 MB APK is not read into memory
+        with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as data:
+            try:
+                cert = _v2_certs(data)
+            except (struct.error, IndexError, OverflowError, ValueError):
+                cert = None
     if cert is None:
         with zipfile.ZipFile(path) as z:
             names = [n for n in z.namelist() if re.match(r"^META-INF/[^/]+\.(RSA|DSA|EC)$", n, re.I)]
             if not names:
                 raise ValueError("APK is not signed")
-            cert = _pkcs7_first_cert(z.read(names[0]))
+            cert = _pkcs7_first_cert(_read_member(z, names[0]))
+    if not cert:
+        raise ValueError("no signing certificate found")
     return hashlib.sha256(cert).hexdigest()

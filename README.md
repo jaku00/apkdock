@@ -53,6 +53,13 @@ If the image cannot be pulled, Container Manager builds it from this repository 
 From GitHub, apkdock takes the APK files of the newest release that is not a draft or pre-release.
 The release description becomes the changelog.
 
+## Security
+
+Keep apkdock on your local network. Summary (details in [SECURITY.md](SECURITY.md)):
+signing keys are pinned per package, the admin page needs `ADMIN_PASSWORD` (10+ characters; the example value
+`change-me` keeps it disabled), sessions expire after 30 days, repeated wrong passwords are slowed down,
+cross-site requests are refused, and the device list needs a login.
+
 ## Troubleshooting
 
 The GitHub row on the admin page explains failed checks:
